@@ -1,0 +1,25 @@
+meta {
+  name: Get Task not Found
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/tasks/:task_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  task_id: 999
+}
+
+assert {
+  res.status: eq 404
+  res.body.detail: contains not found
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

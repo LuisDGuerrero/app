@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Task Flow API Collection",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}
