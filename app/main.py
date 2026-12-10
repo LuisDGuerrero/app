@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import FastAPI, File, HTTPException, Path, UploadFile, Query, status
 from enum import StrEnum
 from fastapi.middleware.cors import CORSMiddleware
-
+from app.config import get_settings
 from app.schemas import (
     TaskCreate,
     TaskPriority,
@@ -13,19 +13,22 @@ from app.schemas import (
     TaskStatus,
     TaskUpdate,
     AttachmentPublic,
+    ProjectCreate,
+    ProjectPublic,
 )
 
+settings = get_settings()
 
-# Constantes de almacenamiento (en el Subcapítulo 3.5 las llevaremos a .env con pydantic-settings)
+""" # Constantes de almacenamiento (en el Subcapítulo 3.5 las llevaremos a .env con pydantic-settings)
 UPLOAD_DIR = FilePath("uploads/pdfs")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB máximo
+MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB máximo """
 
 # *1. Instanciamos la aplicación definiendo los metadatos del contrato OpenAPI (en inglés técnico)
 app = FastAPI(
-    title="TaskFlow RESTful API",
-    description="Project and sequential task workflow management API with dependencies and PDF attachments.",
-    version="1.0.0",
+    title=settings.app_name,
+    version=settings.api_version,
+    debug=settings.debug,
 )  # *====================================================================================================
 
 origins = ["http://localhost:5500"]
@@ -36,10 +39,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+MAX_FILE_SIZE_BYTES = settings.max_upload_size_mb * 1024 * 1024
+
+
 # ?  --- DATOS INICIALES EN MEMORIA (Proyectos 1:N Tareas, y Dependencias entre Tareas) ---
 PROJECTS = [
-    {"id": 1, "name": "Cloud Migration 2026", "is_active": True},
-    {"id": 2, "name": "Mobile App Redesign", "is_active": True},
+    {
+        "id": 1,
+        "name": "Cloud Migration 2026",
+        "is_active": True,
+        "code": "Z72IAW6CV2",
+        "created_at": datetime(2024, 6, 1, 10, 0, tzinfo=timezone.utc),
+    },
+    {
+        "id": 2,
+        "name": "Mobile App Redesign",
+        "is_active": True,
+        "code": "Z72IAW6HB0",
+        "created_at": datetime(2024, 8, 1, 11, 0, tzinfo=timezone.utc),
+    },
 ]
 
 TASKS = [
@@ -108,6 +126,18 @@ ProjectIdPath = Annotated[
         description="Unique positive integer identifier of the project",
     ),
 ]
+
+
+@app.get("/health", tags=["System"])
+async def health_check() -> dict:
+    """Return service status and active environment configuration."""
+    return {
+        "status": "ok",
+        "app_name": settings.app_name,
+        "version": settings.api_version,
+        "environment": settings.environment,
+        "max_upload_size_mb": settings.max_upload_size_mb,
+    }
 
 
 # ? =======================================    Filtrador De Tareas    ===============================================
@@ -314,6 +344,14 @@ async def update_task(task_id: TaskIdPath, task_in: TaskUpdate) -> dict:
     tags=["Tasks"],
 )
 async def delete_task(task_id: TaskIdPath) -> None:
+    """Prevent DELETE if more tasks depends of the selected task."""
+    dependent_ids = [t["id"] for t in TASKS if task_id in t["depends_on"]]
+    if dependent_ids:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot delete task {task_id} because tasks {dependent_ids} depend on it",
+        )
+
     """Delete a task by ID. Returns 204 No Content with an empty body."""
     for index, task in enumerate(TASKS):
         if task["id"] == task_id:
@@ -384,7 +422,7 @@ async def upload_task_attachment(
 
     # 4ª Barrera: Renombrar con UUID4 para evitar Path Traversal y colisiones en disco
     stored_filename = f"task_{task_id}_{uuid.uuid4().hex}.pdf"
-    destination_path = UPLOAD_DIR / stored_filename
+    destination_path = settings.upload_dir / stored_filename
     destination_path.write_bytes(content)
 
     # Registrar los metadatos en la lista de adjuntos de la tarea
@@ -400,3 +438,41 @@ async def upload_task_attachment(
     }
     target_task["attachments"].append(attachment_record)
     return attachment_record
+
+
+@app.post(
+    "/projects",
+    status_code=status.HTTP_201_CREATED,
+    # Aqui es ProjectPublic pq estamos pensando en la respuesta al cliente
+    response_model=ProjectPublic,
+)
+# Aqui es ProjectCreate pq estamos recibiendo un proyecto como argumento
+async def create_proyect(project: ProjectCreate) -> dict:
+    # Verifico si existe alguna coincidencia dentro de PROJECTS
+    existe = any(existing["code"] == project.code for existing in PROJECTS)
+    if existe:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Project code already exists"
+        )
+
+    # Verifico el id con valor mas alto contenido en Projects y le sumo 1
+    new_id = max((t["id"] for t in PROJECTS), default=0) + 1
+    # Creo el Proyecto si no existe con los valores definidos en ProjectPublic
+    new_project = {
+        **project.model_dump(),
+        "id": new_id,
+        "created_at": datetime.now(timezone.utc),
+    }
+    # Añado el proyecto
+    PROJECTS.append(new_project)
+    return new_project
+
+
+""" @app.get(
+    "/tasks/{task_id}/attachments",
+    response_model=AttachmentPublic,
+    status_code=status.HTTP_302_FOUND,
+    tags=["Attachments"],
+)
+async def get_pdf_task_list(project_id: ProjectIdPath):
+    return """

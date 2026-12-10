@@ -146,3 +146,21 @@ class TaskPublic(TaskBase):
     status: TaskStatus
     created_at: datetime
     attachments: list[AttachmentPublic] = Field(default_factory=list)
+
+
+# 1. Campos Comunes
+class ProjectBase(BaseModel):
+    code: str = Field(pattern=r"^[A-Z0-9\-]{3,10}$")
+    name: str = Field(min_length=5, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+
+
+# 2. Lo q el cliente envia POST
+class ProjectCreate(ProjectBase):
+    pass
+
+
+# 3. Lo q mi API devuelve
+class ProjectPublic(ProjectBase):
+    id: int
+    created_at: datetime
